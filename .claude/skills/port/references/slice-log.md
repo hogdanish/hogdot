@@ -1331,7 +1331,7 @@ device up on Forward Mobile / metal-3. Other three templates reach **links**.
   consumes `hogdot/bin/` in place — no install/copy step exists, so a base bump needs nothing
   beyond the in-place rebuild.
 
-### rebase-forward: 4.8-stable — 2026-12-20 — SHA-PENDING (the merge commit of `port/4.8`)
+### rebase-forward: 4.8-stable — 2026-12-20 — `fff9d104a6` (the merge commit of `port/4.8`)
 
 **Source:** upstream `4.8-stable` (`6b1d9928daae`, tag of 2026-12-10), merged over the 4.7 branch
 point `5b4e0cb0fd27`: 4,010 commits and 4,812 files past it. Not fork content, so no `Webgpu-Port:`
