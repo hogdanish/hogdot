@@ -699,6 +699,10 @@ Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, b
 			// Optional, we don't mind if it fails
 			bool disable_override = GLOBAL_GET("application/config/disable_project_settings_override");
 			if (!disable_override) {
+				// The pack's own override first. The path below finds it only by accident, when the
+				// pack sits in the working directory and the bare name resolves into the pack; a pack
+				// in any other directory (a web release under a path prefix) lost it without a word.
+				_load_settings_text("res://override.cfg");
 				_load_settings_text(p_main_pack.get_base_dir().path_join("override.cfg"));
 			}
 		}
