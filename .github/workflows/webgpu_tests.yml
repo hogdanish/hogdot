@@ -170,6 +170,7 @@ jobs:
         run: >-
           xvfb-run --auto-servernum node run_scenes.mjs
           --export
+          --warm-reload
           --browser chrome
           --scenes benchmark_sprites,benchmark_pbr,benchmark_instances,benchmark_particles,benchmark_animated,benchmark_postfx,benchmark_shadows,benchmark_batching
           --editor-bin ../../bin/godot.linuxbsd.editor.x86_64

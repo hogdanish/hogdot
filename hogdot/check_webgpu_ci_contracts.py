@@ -69,6 +69,7 @@ def check_contracts(root: Path) -> list[str]:
             "vulkaninfo --summary",
             "xvfb-run --auto-servernum node run_scenes.mjs",
             "--export",
+            "--warm-reload",
             "--editor-bin ../../bin/godot.linuxbsd.editor.x86_64",
             "--timeout 180000",
             "xvfb-run --auto-servernum node screenshot_tests.mjs",

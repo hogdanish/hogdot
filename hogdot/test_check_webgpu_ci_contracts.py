@@ -26,7 +26,7 @@ class WebGpuCiContractsTest(unittest.TestCase):
                 "  - run: git restore --source=HEAD --worktree -- editor\n"
                 "  - run: sudo apt-get install -y mesa-vulkan-drivers vulkan-tools\n"
                 "  - run: vulkaninfo --summary\n"
-                "  - run: xvfb-run --auto-servernum node run_scenes.mjs --export "
+                "  - run: xvfb-run --auto-servernum node run_scenes.mjs --export --warm-reload "
                 "--browser chrome "
                 f"--scenes {scene_selection} "
                 "--editor-bin ../../bin/godot.linuxbsd.editor.x86_64 "
