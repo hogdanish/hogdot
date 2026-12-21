@@ -1398,6 +1398,17 @@ the game itself.
 
 **Gotchas**
 
+- ⚠ **A clean textual merge carried a new mainline call site past a fork guard (RL-063).** 4.8
+  (`d751f5bbfb`) gives a shader cache hit to the worker pool in a new function,
+  `ShaderRD::_load_variant_from_cache`. Nothing conflicted, RL-043's gate was in `_compile_variant`
+  only, every gate of the port passed, and the game aborted at boot. Two checks belong to every
+  bump: list the `WorkerThreadPool` dispatch sites the new base adds (the command is in RL-063) and
+  classify each one against RL-043's table; and run the scene smoketest with `--warm-reload`,
+  because a smoke run on a fresh profile with no bake never takes a shader cache hit.
+- ⚠ **`bin/` is not a release while a build runs.** The game lane copied `bin/` in the middle of
+  the last build chain and got an editor of one pipeline id beside templates of another; its bake
+  fell back to SPIR-V only and its pack was 107.5 MB against 38.7 MB. Hand over a set only after
+  the coherence check in the build-export skill prints one engine hash and one pipeline id.
 - ⚠ **A clean textual merge was not equal to 4.8 in 16 files the fork never touched.** A 4.7.x-only
   change survived where 4.8 had reverted or replaced it: `core/os/memory.{cpp,h}`, two editor
   files, and 12 under `thirdparty/mbedtls/` (4.7.2's 3.6.x edits merged into 4.8's mbedTLS 4 tree

@@ -223,6 +223,31 @@ for the commit hash (all four carried it), `bin/godot.macos.editor.arm64 --versi
 `4.7.2.stable.custom_build.e59d59c58`), and the `tint_convert_cli --pipeline-id` vs. generated-header
 diff below.
 
+⚠ **Run the check before anyone else reads `bin/`, and never hand over `bin/` while a build
+runs** (2026-12-20). A consumer copied `bin/` in the middle of a build chain and got an editor of
+one pipeline id beside templates of another. Its bake fell back to SPIR-V only, the game's pack grew
+from 38.7 MB to 107.5 MB, and nothing failed. The set is coherent when this prints one engine hash
+and one pipeline id for the editor, the CLI and every template:
+
+```bash
+hash=$(bin/godot.macos.editor.arm64 --version); hash=${hash##*.}
+id=$(bin/tint_convert_cli --pipeline-id)
+echo "editor $hash, pipeline id $id, editor carries the id: $(rg -c -a "$id" bin/godot.macos.editor.arm64)"
+t=$(mktemp -d)
+for z in bin/godot.web.template_*.zip; do
+  unzip -q -o "$z" 'godot*.wasm' -d "$t"   # a dlink template keeps both strings in godot.side.wasm
+  echo "$z hash: $(cat "$t"/godot*.wasm | rg -c -a "$hash") id: $(cat "$t"/godot*.wasm | rg -c -a "$id")"
+  rm -f "$t"/godot*.wasm
+done
+rmdir "$t"
+```
+
+Every count must be 1. `rg -c` prints nothing for no match, so an empty field is the failure.
+
+⚠ **A fresh profile with no bake never takes a shader cache hit** (RL-063). Prove a template with
+`node run_scenes.mjs --export --warm-reload …`: the second load of each scene reads the
+`user://` shader cache, which is the path a returning player and a baked pack both take.
+
 ⚠ **`production=yes` (and therefore LTO) is deliberately omitted from that recipe** — see the LTO
 section. Templates built this way are **not** byte-equivalent to a shipped CI release build, and no
 number taken on them describes the shipped artifact. Say so beside any figure.

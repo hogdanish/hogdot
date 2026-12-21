@@ -1962,3 +1962,117 @@ console says which pipeline.
 that found it. The fix is renderer surgery: merge two storage buffers, or move the push-constant
 ring into a uniform buffer on adapters reporting 8. ⚠ This is the port's first hard capability gap;
 `has_feature()` cannot paper over it because the limit is per shader stage, not a feature bit.
+
+### RL-063 — 2026-12-20 — **blocker** (fixed) — 4.8 gives a shader cache hit to the worker pool, and RL-043 did not cover it
+
+**Where:** `servers/rendering/renderer_rd/shader_rd.cpp` (`_load_from_cache`,
+`_load_variant_from_cache`, `_compile_version_end`),
+`drivers/webgpu/rendering_device_driver_webgpu.cpp` (`shader_create_from_container`),
+`webgpu_tests/scene_smoketest/run_scenes.mjs`
+**Found while:** the 4.8 port. CommonGrounds found it: its first export with the shader baker on
+aborted about 125 ms after the device came up, with the RL-043 stack (`getJsObject` under
+`_emwgpuDeviceCreateShaderModule`, on a pthread).
+**What:** mainline `d751f5bbfb` ("Allow shader containers to be loaded in parallel.", new in 4.8)
+changed what a ShaderRD cache hit does. In 4.7 `_load_from_cache` read the bytes and made the shader
+RIDs inline. In 4.8 it reads the bytes and posts a `LoadVariantFromCache` group task, and the new
+`_load_variant_from_cache` calls `RD::shader_create_from_bytecode_with_samplers` on a pool thread.
+The function is new, so the merge had no conflict in it, and RL-043's gate sits in
+`_compile_variant` only. This is RL-043 again through a door that did not exist when RL-043 was
+written.
+
+It has two faces, and neither needs the bake to be wrong:
+
+- **`threads=yes`: the tab aborts at the first cache hit.** Any baked pack hits (`res://`), and so
+  does any second visit with no bake at all (`user://shader_cache`, IndexedDB). The Tint pipeline id
+  has no part in it: the ShaderRD cache key is the shader name, the group hash (which holds
+  `GODOT_VERSION_HASH`) and the source hash, so a SPIR-V-only bake hits and aborts the same way.
+- **`threads=no`: every cached shader is made twice.** The pool runs the task inline, which makes
+  the RIDs, and then RL-043's serial loop in `_compile_version_end` makes them again from the same
+  bytes on the same RID. The frame is black and every draw logs
+  `Parameter "uniform_set" is null`.
+
+Measured 2026-12-20, headless Chrome 159 on Metal, `benchmark_pbr`:
+
+| build | pack and profile | result |
+| --- | --- | --- |
+| port as handed over, threads debug | baked, fresh profile | abort, 0 frames |
+| same | not baked, first load | 373 frames, 302 modules, 39 ShaderRD misses |
+| same | not baked, second load in the same profile | abort, 0 frames |
+| port as handed over, no threads | baked | no abort, 562 modules against 294, black frame, 4,246 `uniform_set` errors in 8 s |
+| HEAD with only the driver tripwire | baked, threads debug | 157 of 157 cache loads ran off the main thread, 157 tripwire errors, 157 recompiles, 622 frames, `baked=0/163` |
+| HEAD with the fix, threads debug | baked | 628 frames, 294 modules, `baked=157/167`, 0 errors |
+| same | not baked, second load | 681 frames, 4 ShaderRD misses, 0 errors |
+| HEAD with the fix, no threads | baked | 634 frames, 294 modules, `baked=157/167`, 0 errors |
+| HEAD with the fix, threads debug | SPIR-V-only bake (stale `tint_convert_cli`) | 566 frames, `baked=0/167`, 0 errors |
+| HEAD with the fix, threads debug and no threads | not baked, one variant damaged in each of the 35 `user://` cache files | no abort, 651 and 656 frames, 35 x `Failed to parse shader container from binary`, each recompiled; the load after it has 0 errors and 4 ShaderRD misses |
+
+⚠ **Why every gate of the port passed.** The smoke scenes export `--headless`, which cannot bake,
+and each run starts a fresh browser profile, so ShaderRD never had a cache to hit: all of it went
+through `_compile_variant`, the path RL-043 gated. `webgpu_tests/test_project` bakes, but the port
+did not run it and its CI step is quarantined. And RL-043's own lesson, "sweep the callers", was
+applied to the conflicts and to the fork's delta, not to the call sites mainline added.
+
+That sweep, done now. It is one command and belongs to every bump:
+
+```bash
+for t in <old-base> <new-base>; do
+  git grep -nE 'add_(template_|native_)?(group_)?task\(' $t -- core scene servers drivers modules platform main \
+    | sed -E "s/^$t://; s/:[0-9]+:[[:space:]]*/: /" | sort -u > dispatch-$t.txt
+done
+comm -13 dispatch-<old-base>.txt dispatch-<new-base>.txt
+```
+
+4.7.2 to 4.8 adds five sites: four are CPU color conversions in `core/io/image.cpp`, and the fifth
+is this one. It extends RL-043's inventory:
+
+| site | reaches the device | disposition |
+| --- | --- | --- |
+| `ShaderRD::_load_variant_from_cache` (4.8) | shader modules | **gated in `_load_from_cache`** — no task is posted; `_compile_version_end` makes the RIDs |
+
+⚠ The command sees new dispatch sites only. A change inside an existing task body that starts to
+call the driver is invisible to it; the tripwire below is what catches that at run time.
+
+**Disposition:** **fixed**, in three parts.
+
+1. **ShaderRD.** When `RD::is_multithreaded_resource_creation_supported()` is false,
+   `_load_from_cache` posts no task. It stores `WorkerThreadPool::INVALID_TASK_ID` as the group's
+   task, which marks the group as pending, and `_compile_version_end` skips the wait for that value
+   and makes the RIDs in the serial loop it already has for RL-043. A cache entry that does not load
+   is compiled from source there and the group is saved again, which is what mainline's worker does.
+   Drivers that answer true keep mainline's path unchanged.
+2. **A tripwire in the driver.** `shader_create_from_container` fails with an error when it is not
+   on the main thread. ShaderRD's fallback then compiles the variant again and RL-043's loop makes
+   it on the render thread, so the next unguarded caller costs the bake (`baked=0/163` in the row
+   above) and prints its name 157 times, and the tab lives. It is a net, not a fix. The other
+   `wgpuDeviceCreate*` entry points have no tripwire and still abort off the main thread.
+3. **A gate.** `run_scenes.mjs --warm-reload` loads each scene twice in one browser profile. The
+   second load must draw, must log no error the first did not, and must have fewer ShaderRD misses
+   than the first, or it fails. Red on the port as handed over: threads, `the warm reload drew no
+   frame (ShaderRD misses: cold 39, warm 0)`; no threads, `the warm reload logged 2 error(s) the
+   cold load did not, first: ERROR: Parameter "uniform_set" is null.` Green on the fix: 8 of 8
+   scenes on the threaded release, threaded debug and CI no-threads templates. The Chromium step of
+   `webgpu_tests.yml` now passes the flag; that step is not proven on Linux yet.
+
+CommonGrounds on the fixed build, threaded release template with its build profile, one tree for
+editor, templates and `tint_convert_cli` (pipeline id `1b53157b4da37daf`): `baked=191/191`, 60 fps
+idle in its downtown map from the deployed asset layout, a 37.7 MB pack, and 36 modules of 7
+ShaderRD versions the bake did not hold were translated at run time with no error.
+
+### RL-064 — 2026-12-20 — **bug** (deferred) — the scene smoketest passes a dead engine and a black frame on a cold load
+
+**Where:** `webgpu_tests/scene_smoketest/run_scenes.mjs` (`sceneRunPassed`,
+`canvasScreenshotIsDataBearing`)
+**Found while:** red-proving the `--warm-reload` gate of RL-063
+**What:** a scene passes when the engine banner printed, no GPU or shader error was logged, and the
+PNG of the canvas element has 2,500 bytes or more. Both RL-063 failures passed that:
+
+- After an abort the page puts its notice over the canvas, so the element screenshot holds text and
+  is not blank. The banner had already printed.
+- The black frame of the no-threads case compressed to 2,664 bytes, and its 22,126 errors were
+  `ERROR: Parameter "uniform_set" is null.`, which is not a GPU or shader error to the harness.
+
+`--warm-reload` closes both holes for the second load only, because it has the first load to
+compare with (frames drawn, new error kinds). A cold load can still pass in either state.
+**Disposition:** deferred — a stricter cold oracle (frames drawn from `__cgPerf` where the build has
+the channel, a page error or `Aborted(` as a failure, a pixel statistic in place of the PNG size)
+changes the verdict of every scene on three browsers and must be proven on all of them first.

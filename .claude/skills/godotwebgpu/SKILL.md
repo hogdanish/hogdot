@@ -174,6 +174,13 @@ Four sites needed gating behind
 `PipelineDeferredRD::_start`, and `RendererCompositorRD::can_create_resources_async`. Full inventory
 and reasoning: **RL-043**; the shipping guide is `.claude/work/plans/THREADS.md`.
 
+⚠ **Mainline adds such sites, and a merge carries them in with no conflict.** 4.8 added a fifth:
+a ShaderRD cache hit (`_load_variant_from_cache`), gated in `_load_from_cache` (**RL-063**). On
+every bump, list the new `WorkerThreadPool` dispatch sites with the command in RL-063.
+`shader_create_from_container` now fails with an error when it is not on the main thread, so an
+unguarded shader caller costs the bake and not the tab; the other `wgpuDeviceCreate*` entry points
+still abort there.
+
 ⚠ `proxy_to_pthread=yes` and `RENDER_SEPARATE_THREAD` are unsupported and not planned.
 ⚠ **`thread_model = Multi-Threaded` is CLAMPED, not fatal, since 2026-09-01.** Mainline's only guard
 is `#if !defined(THREADS_ENABLED)`, which the threaded template does not trip — so that setting used
