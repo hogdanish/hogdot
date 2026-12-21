@@ -722,6 +722,15 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	// Set before spawning the group task. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
 	p_version->group_loaded_from_cache.write[p_group] = true;
 
+	// ⚠ A cache hit leaves one piece of work: to turn the bytes into shader RIDs. Mainline gives
+	// it to the worker pool. A driver that cannot make a shader off the render thread has nothing
+	// for a worker here, so no task is posted: INVALID_TASK_ID marks the group as pending and
+	// _compile_version_end() makes the RIDs, as it does after _compile_variant(). See RL-063.
+	if (!RD::get_singleton()->is_multithreaded_resource_creation_supported()) {
+		p_version->group_compilation_tasks.write[p_group] = WorkerThreadPool::INVALID_TASK_ID;
+		return true;
+	}
+
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_load_variant_from_cache, compile_data, variant_count, -1, true, "LoadVariantFromCache");
 	p_version->group_compilation_tasks.write[p_group] = group_task;
 
@@ -782,7 +791,10 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 		return;
 	}
 	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	// INVALID_TASK_ID: _load_from_cache() posted no task, because the RIDs are made below.
+	if (group_task != WorkerThreadPool::INVALID_TASK_ID) {
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	}
 	p_version->group_compilation_tasks.write[p_group] = 0;
 
 	// The serial half of the split _compile_variant() performs when the driver cannot create
@@ -790,13 +802,31 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 	// _compile_ensure_finished(), which is the render thread, so the RIDs are made in the right
 	// place. A variant whose compilation failed has empty bytecode and is skipped, leaving its RID
 	// exactly as the threaded path would have. See RL-043.
+	// The bytes of a cache hit come here too, with no task before them. See RL-063.
 	if (!RD::get_singleton()->is_multithreaded_resource_creation_supported()) {
+		// Read before the loop: the first entry that does not load clears the flag.
+		const bool loaded_from_cache = p_version->group_loaded_from_cache[p_group];
 		for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
 			int variant_id = group_to_variant_map[p_group][i];
 			if (!variants_enabled[variant_id] || p_version->variant_data[variant_id].is_empty()) {
 				continue;
 			}
-			p_version->variants.write[variant_id] = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_version->variant_data[variant_id], p_version->variants[variant_id], immutable_samplers);
+			RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_version->variant_data[variant_id], p_version->variants[variant_id], immutable_samplers);
+			if (shader.is_null() && loaded_from_cache) {
+				// A cache entry that does not load. Compile the variant from source and save the
+				// group again, as _load_variant_from_cache() does on its worker. A failed
+				// compilation leaves the bytecode empty, and the version is then not valid.
+				p_version->group_loaded_from_cache.write[p_group] = false;
+				p_version->variant_data.write[variant_id] = Vector<uint8_t>();
+				CompileData compile_data;
+				compile_data.version = p_version;
+				compile_data.group = p_group;
+				_compile_variant(i, compile_data);
+				if (!p_version->variant_data[variant_id].is_empty()) {
+					shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_version->variant_data[variant_id], p_version->variants[variant_id], immutable_samplers);
+				}
+			}
+			p_version->variants.write[variant_id] = shader;
 		}
 	}
 
