@@ -18,7 +18,7 @@ _BUILDERS = "tint_pipeline_id_builders"
 if _BUILDERS in sys.modules:
     tint_pipeline_id_builders = sys.modules[_BUILDERS]
 else:
-    _spec = importlib.util.spec_from_file_location(_BUILDERS, File("#drivers/webgpu/{}.py".format(_BUILDERS)).abspath)
+    _spec = importlib.util.spec_from_file_location(_BUILDERS, File(f"#drivers/webgpu/{_BUILDERS}.py").abspath)
     tint_pipeline_id_builders = importlib.util.module_from_spec(_spec)
     sys.modules[_BUILDERS] = tint_pipeline_id_builders
     _spec.loader.exec_module(tint_pipeline_id_builders)
@@ -32,19 +32,21 @@ if env["d3d12"]:
 if env["metal"]:
     env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_metal.cpp")
 
-# Always compiled: the WebGPU container it wraps is host-portable and built into
-# every editor (see below), so any editor can bake for web exports.
-env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_webgpu.cpp")
+if env["rendering_device"]:
+    # Compiled into every editor that has RenderingDevice (the base plugin in
+    # editor/export/shader_baker/ has the same gate): the WebGPU container it wraps
+    # is host-portable (see below), so any such editor can bake for web exports.
+    env.add_source_files(env.editor_sources, "shader_baker_export_plugin_platform_webgpu.cpp")
 
-if not env["webgpu"]:
-    # The baker wraps the WebGPU shader container from drivers/, which is
-    # host-portable (it depends only on servers/rendering). When the driver itself
-    # is not in the build, the container must be compiled into the editor library
-    # beside its only consumer: GNU ld resolves static archives in a single pass,
-    # so a libdrivers.a member referenced only by libeditor.a is silently skipped
-    # (Apple ld resolves it, which is why the drivers/-side fallback linked on
-    # macOS but never on linuxbsd).
-    env.add_source_files(env.editor_sources, "#drivers/webgpu/rendering_shader_container_webgpu.cpp")
+    if not env["webgpu"]:
+        # The baker wraps the WebGPU shader container from drivers/, which is
+        # host-portable (it depends only on servers/rendering). When the driver itself
+        # is not in the build, the container must be compiled into the editor library
+        # beside its only consumer: GNU ld resolves static archives in a single pass,
+        # so a libdrivers.a member referenced only by libeditor.a is silently skipped
+        # (Apple ld resolves it, which is why the drivers/-side fallback linked on
+        # macOS but never on linuxbsd).
+        env.add_source_files(env.editor_sources, "#drivers/webgpu/rendering_shader_container_webgpu.cpp")
 
 # The editor's copy of tint_convert_cli's --pipeline-id stamp, hashed from the
 # same input list build.sh uses, so a stale CLI is detected at bake time.

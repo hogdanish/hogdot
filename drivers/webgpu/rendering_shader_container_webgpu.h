@@ -150,11 +150,13 @@ public:
 		return SHADER_LANGUAGE_VULKAN_VERSION_1_1;
 	}
 
-	virtual ShaderSpirvVersion get_shader_spirv_version() const override {
+	virtual ShaderSpirvVersion get_shader_spirv_version(ShaderStage p_stage) const override {
 		// SPIR-V 1.3 — required so glslang emits SSBOs as StorageClass::StorageBuffer
 		// (not the old-style StorageClass::Uniform + BufferBlock used in SPIR-V 1.0).
 		// Tint correctly converts StorageClass::StorageBuffer → var<storage, read/read_write>.
 		// SPIR-V 1.3 requires Vulkan 1.1 client, which matches our language version.
+		// One version for every stage: WebGPU has no ray tracing stage, the only kind for
+		// which Godot 4.8 asks 1.4 of the Vulkan driver.
 		return SHADER_SPIRV_VERSION_1_3;
 	}
 };

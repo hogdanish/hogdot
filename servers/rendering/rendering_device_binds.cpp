@@ -220,12 +220,17 @@ Error RDShaderFile::parse_versions_from_text(const String &p_text, const String 
 				// Metal container), and neither is loadable on WebGPU. Pin it to 1.3 —
 				// SPIR-V 1.3 is Vulkan 1.1 core and is accepted by every backend Godot
 				// has, so it is the only version that is correct without knowing the
-				// target. See RL-040.
+				// target. See RL-040. Mainline 4.8 took the same pin and keeps 1.4 for
+				// the ray tracing stages only, which no WebGPU shader has.
 				Vector<uint8_t> spirv;
 				if (p_target == SPIRV_TARGET_ACTIVE_DEVICE && RD::get_singleton() != nullptr) {
 					spirv = RD::get_singleton()->shader_compile_spirv_from_source(RD::ShaderStage(i), code, RD::SHADER_LANGUAGE_GLSL, &error);
 				} else {
-					spirv = compile_glslang_shader(RD::ShaderStage(i), ShaderIncludeDB::parse_include_files(code), RD::SHADER_LANGUAGE_VULKAN_VERSION_1_1, RD::SHADER_SPIRV_VERSION_1_3, &error);
+					RD::ShaderSpirvVersion spirv_version = RD::SHADER_SPIRV_VERSION_1_3;
+					if (i >= RD::SHADER_STAGE_RAYGEN && i <= RD::SHADER_STAGE_INTERSECTION) {
+						spirv_version = RD::SHADER_SPIRV_VERSION_1_4;
+					}
+					spirv = compile_glslang_shader(RD::ShaderStage(i), ShaderIncludeDB::parse_include_files(code), RD::SHADER_LANGUAGE_VULKAN_VERSION_1_1, spirv_version, &error);
 				}
 				bytecode->set_stage_bytecode(RD::ShaderStage(i), spirv);
 #else

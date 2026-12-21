@@ -1,6 +1,6 @@
 ---
 name: docs
-description: Where to look up Godot, WebGPU, Dawn/Tint, Emscripten and SCons facts from this repo — the in-tree class reference under doc/classes (810 XML files at exactly the tracked release, plus 25 per-module doc_classes dirs), regenerating it with --doctool, Context7 for external libraries, and which upstream doc URLs are safe to cite.
+description: Where to look up Godot, WebGPU, Dawn/Tint, Emscripten and SCons facts from this repo — the in-tree class reference under doc/classes (833 XML files at exactly the tracked release, plus 25 per-module doc_classes dirs), regenerating it with --doctool, Context7 for external libraries, and which upstream doc URLs are safe to cite.
 when_to_use: Load before answering or acting on any API question — a RenderingDevice method signature, an enum value, a WebGPU or Emscripten behavior, a SCons option. Also load when a port hunk changes an exposed API and the class XML must move with it. Boundary — this is where facts come from; the WebGPU backend's own 50 fork documents are the godotwebgpu skill, and build commands are build-export.
 user-invocable: false
 ---
@@ -14,7 +14,7 @@ never web-search something that is sitting in the tree.
 
 ## 1. In-tree first — `doc/classes/`
 
-810 XML files at the repo root, plus **25 per-module** dirs (`modules/*/doc_classes/` — gdscript, gltf,
+833 XML files at the repo root (counted 2026-12-20 on 4.8), plus **26 per-module** dirs (`modules/*/doc_classes/` — gdscript, gltf,
 csg, gridmap, …). Each documents one class's methods, signals, properties, constants and enums, with
 descriptions.
 

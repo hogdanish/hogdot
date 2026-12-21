@@ -3148,6 +3148,12 @@ static WGPUTextureFormat _get_srgb_view_format(WGPUTextureFormat p_format) {
 	}
 }
 
+RDD::TextureSamples RenderingDeviceDriverWebGPU::texture_get_nearest_supported_samples(const TextureFormat &p_format) {
+	// WebGPU has two sample counts, 1 and 4. Take the highest that is not above the request,
+	// which is what the Vulkan driver does with the counts its device reports.
+	return p_format.samples >= TEXTURE_SAMPLES_4 ? TEXTURE_SAMPLES_4 : TEXTURE_SAMPLES_1;
+}
+
 RDD::TextureID RenderingDeviceDriverWebGPU::texture_create(const TextureFormat &p_format, const TextureView &p_view) {
 	WGTexture *tex = new WGTexture();
 
@@ -10638,7 +10644,8 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 				mask &= ~WGPUColorWriteMask_Alpha;
 				static int _alpha_strip_log = 0;
 				if (_alpha_strip_log < 10) {
-					[[maybe_unused]] const char *sname = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8().get_data() : "?";
+					[[maybe_unused]] const CharString sname_utf8 = p_shader.id ? ((WGShader *)(p_shader.id))->name.utf8() : CharString();
+					[[maybe_unused]] const char *sname = p_shader.id ? sname_utf8.get_data() : "?";
 					WEBGPU_DIAG({ console.log('[ALPHA-STRIP] Pipeline #' + $0 + ' fmt=BGRA8Unorm mask=' + $1 + ' blend=' + $2 + ' shader=' + UTF8ToString($3)); }, _alpha_strip_log, (int)mask, ba.enable_blend ? 1 : 0, sname);
 					_alpha_strip_log++;
 				}
@@ -10652,7 +10659,8 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 				if (!float32_blendable_supported && _is_float32_format(fmt)) {
 					static int _f32_blend_skip_log = 0;
 					if (_f32_blend_skip_log < 10) {
-						[[maybe_unused]] const char *sname = (p_shader.id) ? ((WGShader *)(p_shader.id))->name.utf8().get_data() : "?";
+						[[maybe_unused]] const CharString sname_utf8 = p_shader.id ? ((WGShader *)(p_shader.id))->name.utf8() : CharString();
+						[[maybe_unused]] const char *sname = p_shader.id ? sname_utf8.get_data() : "?";
 						WEBGPU_DIAG({ console.log('[FLOAT32-BLEND-SKIP] Pipeline fmt=' + $0 + ' shader=' + UTF8ToString($1) + ' — device lacks float32-blendable, disabling blend'); }, (int)fmt, sname);
 						_f32_blend_skip_log++;
 					}
@@ -11587,7 +11595,8 @@ uint64_t RenderingDeviceDriverWebGPU::api_trait_get(ApiTrait p_trait) {
 			return 256;
 		case API_TRAIT_SECONDARY_VIEWPORT_SCISSOR:
 			return 0;
-		case API_TRAIT_CLEARS_WITH_COPY_ENGINE:
+		case API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE:
+		case API_TRAIT_TEXTURE_CLEARS_WITH_COPY_ENGINE:
 			return 0;
 		case API_TRAIT_USE_GENERAL_IN_COPY_QUEUES:
 			return 0;

@@ -24,7 +24,7 @@ const Engine = (function () {
 	 *
 	 * @global
 	 * @constructor
-	 * @param {EngineConfig} initConfig The initial config for this instance.
+	 * @param {?EngineConfig} initConfig The initial config for this instance.
 	 */
 	function Engine(initConfig) { // eslint-disable-line no-shadow
 		this.config = new InternalConfig(initConfig);
@@ -34,9 +34,10 @@ const Engine = (function () {
 	/**
 	 * Load the engine from the specified base path.
 	 *
+	 * @export
 	 * @param {string} basePath Base path of the engine to load.
 	 * @param {number=} [size=0] The file size if known.
-	 * @returns {Promise} A Promise that resolves once the engine is loaded.
+	 * @return {!Promise} A Promise that resolves once the engine is loaded.
 	 *
 	 * @function Engine.load
 	 */
@@ -54,6 +55,7 @@ const Engine = (function () {
 	 *
 	 * This method will be called automatically depending on the configuration. See :js:attr:`unloadAfterInit`.
 	 *
+	 * @export
 	 * @function Engine.unload
 	 */
 	Engine.unload = function () {
@@ -71,8 +73,9 @@ const Engine = (function () {
 			 * Initialize the engine instance. Optionally, pass the base path to the engine to load it,
 			 * if it hasn't been loaded yet. See :js:meth:`Engine.load`.
 			 *
+			 * @export
 			 * @param {string=} basePath Base path of the engine to load.
-			 * @return {Promise} A ``Promise`` that resolves once the engine is loaded and initialized.
+			 * @return {!Promise} A Promise that resolves once the engine is loaded and initialized.
 			 */
 			init: function (basePath) {
 				if (initPromise) {
@@ -117,19 +120,20 @@ const Engine = (function () {
 			 *
 			 * If not provided, the ``path`` is derived from the URL of the loaded file.
 			 *
-			 * @param {string|ArrayBuffer} file The file to preload.
+			 * @param {string|!ArrayBuffer} file The file to preload.
 			 *
 			 * If a ``string`` the file will be loaded from that path.
 			 *
 			 * If an ``ArrayBuffer`` or a view on one, the buffer will used as the content of the file. The file system keeps an
 			 * ``ArrayBuffer`` without a copy, so do not change it after this call.
 			 *
+			 * @export
 			 * @param {string=} path Path by which the file will be accessible. Required, if ``file`` is not a string.
-			 *
-			 * @returns {Promise} A Promise that resolves once the file is loaded.
+			 * @return {!Promise} A Promise that resolves once the file is loaded.
 			 */
 			preloadFile: function (file, path) {
-				return preloader.preload(file, path, this.config.fileSizes[file]);
+				const size = typeof (file) == 'string' ? this.config.fileSizes[file] : 0;
+				return preloader.preload(file, path, size);
 			},
 
 			/**
@@ -141,8 +145,9 @@ const Engine = (function () {
 			 *
 			 * Fails if a canvas cannot be found on the page, or not specified in the configuration.
 			 *
-			 * @param {EngineConfig} override An optional configuration override.
-			 * @return {Promise} Promise that resolves once the engine started.
+			 * @export
+			 * @param {?EngineConfig} override An optional configuration override.
+			 * @return {!Promise} A Promise that resolves once the engine started.
 			 */
 			start: function (override) {
 				this.config.update(override);
@@ -191,8 +196,9 @@ const Engine = (function () {
 			 * This method expects the initial config (or the override) to have both the :js:attr:`executable` and :js:attr:`mainPack`
 			 * properties set (normally done by the editor during export).
 			 *
-			 * @param {EngineConfig} override An optional configuration override.
-			 * @return {Promise} Promise that resolves once the game started.
+			 * @export
+			 * @param {?EngineConfig} override An optional configuration override.
+			 * @return {!Promise} A Promise that resolves once the game started.
 			 */
 			startGame: function (override) {
 				this.config.update(override);
@@ -228,8 +234,9 @@ const Engine = (function () {
 			/**
 			 * Create a file at the specified ``path`` with the passed as ``buffer`` in the instance's file system.
 			 *
+			 * @export
 			 * @param {string} path The location where the file will be created.
-			 * @param {ArrayBuffer} buffer The content of the file. The file system keeps it without a copy, so do not change it
+			 * @param {!ArrayBuffer} buffer The content of the file. The file system keeps it without a copy, so do not change it
 			 * after this call.
 			 */
 			copyToFS: function (path, buffer) {
@@ -245,6 +252,7 @@ const Engine = (function () {
 			 * This is akin the user pressing the close button in the window manager, and will
 			 * have no effect if the engine has crashed, or is stuck in a loop.
 			 *
+			 * @export
 			 */
 			requestQuit: function () {
 				if (this.rtenv) {
@@ -253,8 +261,38 @@ const Engine = (function () {
 			},
 
 			/**
+			 * Forcibly exit the current instance.
+			 *
+			 * This is akin to terminating the process on a regular OS, and *may* be able to terminate
+			 * the engine and free resources even if the engine has crashed, or is stuck in a loop.
+			 *
+			 * @export
+			 */
+			forceQuit: function () {
+				if (this.rtenv) {
+					this.rtenv['force_quit']();
+				}
+			},
+
+			/**
+			 * Editor-Only.
+			 *
+			 * Adds a new EditorDebuggerSession connected via the given port.
+			 *
+			 * @export
+			 * @param {!MessagePort} port The port used for the debugger session.
+			 */
+			addDebuggerSession: function (port) {
+				if (this.rtenv) {
+					this.rtenv['add_debugger_session'](port);
+				}
+			},
+
+			/**
 			 * Install the progressive-web app service worker.
-			 * @returns {Promise} The service worker registration promise.
+			 *
+			 * @export
+			 * @return {!Promise} The service worker registration promise.
 			 */
 			installServiceWorker: function () {
 				if (this.config.serviceWorker && 'serviceWorker' in navigator) {
@@ -269,17 +307,6 @@ const Engine = (function () {
 		};
 
 		Engine.prototype = proto;
-		// Closure compiler exported instance methods.
-		Engine.prototype['init'] = Engine.prototype.init;
-		Engine.prototype['preloadFile'] = Engine.prototype.preloadFile;
-		Engine.prototype['start'] = Engine.prototype.start;
-		Engine.prototype['startGame'] = Engine.prototype.startGame;
-		Engine.prototype['copyToFS'] = Engine.prototype.copyToFS;
-		Engine.prototype['requestQuit'] = Engine.prototype.requestQuit;
-		Engine.prototype['installServiceWorker'] = Engine.prototype.installServiceWorker;
-		// Also expose static methods as instance methods
-		Engine.prototype['load'] = Engine.load;
-		Engine.prototype['unload'] = Engine.unload;
 		return new Engine(initConfig);
 	}
 
@@ -290,9 +317,10 @@ const Engine = (function () {
 	 * This is called automatically by :js:meth:`startGame <Engine.prototype.startGame>`
 	 * when ``renderingDriver`` is ``'webgpu'``.
 	 *
-	 * @param {Object=} adapterOptions Optional ``GPURequestAdapterOptions``.
-	 * @param {Object=} deviceDescriptor Optional ``GPUDeviceDescriptor``.
-	 * @returns {Promise<GPUDevice>} A promise resolving to the GPU device.
+	 * @export
+	 * @param {!GPURequestAdapterOptions=} adapterOptions Optional ``GPURequestAdapterOptions``.
+	 * @param {!GPUDeviceDescriptor=} deviceDescriptor Optional ``GPUDeviceDescriptor``.
+	 * @return {!Promise<!GPUDevice>} A promise resolving to the GPU device.
 	 *
 	 * @function Engine.requestWebGPUDevice
 	 */
@@ -311,9 +339,9 @@ const Engine = (function () {
 					'WebGPU adapter not found. Your GPU may not support WebGPU.'
 				));
 			}
-			const desc = deviceDescriptor || {
+			const desc = /** @type {!GPUDeviceDescriptor} */ (deviceDescriptor || {
 				requiredFeatures: [],
-			};
+			});
 			// Request timestamp-query if available.
 			if (adapter.features.has('timestamp-query')) {
 				desc.requiredFeatures = (desc.requiredFeatures || []).concat(['timestamp-query']);
@@ -349,7 +377,8 @@ const Engine = (function () {
 			// Request higher limits that Godot's renderer needs.
 			// The adapter may support more than the default; request what it offers.
 			const adapterLimits = adapter.limits || {};
-			desc.requiredLimits ||= {};
+			const requiredLimits = /** @type {!Object<string, (number|undefined)>} */ (desc.requiredLimits || {});
+			desc.requiredLimits = requiredLimits;
 			const limitsToMax = [
 				'maxStorageBuffersPerShaderStage',
 				'maxStorageBufferBindingSize',
@@ -370,7 +399,7 @@ const Engine = (function () {
 			for (let li = 0; li < limitsToMax.length; li++) {
 				const key = limitsToMax[li];
 				if (adapterLimits[key] !== undefined) {
-					desc.requiredLimits[key] = adapterLimits[key];
+					requiredLimits[key] = adapterLimits[key];
 				}
 			}
 			return adapter.requestDevice(desc).then(function (device) {
@@ -403,7 +432,8 @@ const Engine = (function () {
 					// Include the full error message — `event.error` alone only
 					// serializes to the constructor name ("GPUValidationError"),
 					// hiding the detail. `.message` contains the Dawn error text.
-					const err = event.error;
+					const errorEvent = /** @type {!GPUUncapturedErrorEvent} */ (event);
+					const err = errorEvent.error;
 					const kind = (err && err.constructor && err.constructor.name) || 'UnknownError';
 					const msg = (err && err.message) ? err.message : String(err);
 

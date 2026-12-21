@@ -31,7 +31,7 @@
 #pragma once
 
 #include "drivers/webgpu/rendering_shader_container_webgpu.h"
-#include "editor/export/shader_baker_export_plugin.h"
+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
 
 // Bake-time container: after storing SPIR-V (base class), translates every
 // stage to override-constant WGSL by shelling out to bin/tint_convert_cli

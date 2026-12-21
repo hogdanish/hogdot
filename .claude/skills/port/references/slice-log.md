@@ -1330,3 +1330,115 @@ device up on Forward Mobile / metal-3. Other three templates reach **links**.
 - CommonGrounds handoff derived and recorded in `build-export` (its FILL gap): CommonGrounds
   consumes `hogdot/bin/` in place — no install/copy step exists, so a base bump needs nothing
   beyond the in-place rebuild.
+
+### rebase-forward: 4.8-stable — 2026-12-20 — SHA-PENDING (the merge commit of `port/4.8`)
+
+**Source:** upstream `4.8-stable` (`6b1d9928daae`, tag of 2026-12-10), merged over the 4.7 branch
+point `5b4e0cb0fd27`: 4,010 commits and 4,812 files past it. Not fork content, so no `Webgpu-Port:`
+trailer. First minor-release bump since the port landed.
+**Verification:** editor **runs** (macOS, `--test`: 1,456 cases, 0 failed). Web **renders**: the
+shipped debug and release templates (threads, dlink, WebGPU, the game's build profile, emcc 6.0.12)
+pass the 8 in-tree smoketest scenes in headless Chrome 159 on Metal with 0 GPU and 0 shader errors,
+plus one sample-audio scene. The three job shapes of `web_builds.yml` and the shape of
+`webgpu_tests.yml` **compile** with warnings as errors; the template of `webgpu_tests.yml` passes
+the same 8 scenes and the vanilla canary (Closure-compiled loader, WebGL 2) boots one. Not reached here: the `linuxbsd` editor and server templates (Linux
+only), the 11 smoketest scenes that need a `godot-demo-projects` checkout, Firefox and Safari, and
+the game itself.
+
+**Adapted** (190 textual conflicts; 153 in files the fork never touched, which took 4.8's blob)
+
+- `servers/rendering/rendering_device.cpp` — 12 hunks, both sides kept: 4.8's `Buffer::alloc_type`
+  beside the fork's `buffer_create_with_data` fast path; 4.8's `SafeNumeric` memory counters under
+  the fork's `owns_allocation` accounting (`.add()`/`.sub()` at 6 sites that merged clean and did
+  not compile); 4.8's `get_compressed_image_format_pixels_shifted()` in the fork's
+  `_texture_initialize_layered()`; 4.8's per-stage `get_shader_spirv_version(p_stage)`.
+- `servers/rendering/rendering_device_binds.cpp` — the fork's `SpirvTarget` stays; its portable
+  branch takes 4.8's per-stage version. 4.8 took the SPIR-V 1.3 pin (RL-040) upstream
+  (`fdf679200d`).
+- `render_forward_mobile.cpp`, `scene_forward_mobile.glsl`, `scene_forward_mobile_inc.glsl`,
+  `volumetric_fog_process.glsl`, `texture_storage.cpp`, `rendering_server.h`,
+  `dummy/storage/mesh_storage.h` — both sides kept in each hunk (4.8: `luminance_multiplier` bit,
+  `p_pass_mode`, `inv_view_precision`, separate `ltc_lut1` texture, area-light include, streaming
+  state, thread-safe `RID_Owner`).
+- `scene/resources/shader.cpp` + **new fork touch `servers/rendering/shader_preprocessor.{h,cpp}`**
+  — 4.8 moved the preprocessor's error out-parameters to the editor-only
+  `preprocess_for_editor()`. The fork prints that error in export templates (`705bafac97`), so
+  `preprocess()` got two optional trailing out-parameters back.
+- `SConstruct`, `platform/web/detect.py`, `drivers/SCsub`, `editor/shader/shader_baker/SCsub` —
+  4.8 (`3d195b099e`) added the `rendering_device` build option, forces it off on the web and
+  defines `RD_ENABLED` centrally. Landed as: on the web `rendering_device = webgpu`; `webgpu` is
+  one of the drivers switched off without RenderingDevice; `"vulkan": False` is back in the web
+  defaults; the WebGPU baker sources are gated like the base plugin, which moved to
+  `editor/export/shader_baker/`.
+- `platform/web/js/libs/library_godot_audio.js` — 4.8 rewrote the sample driver. The fork's
+  gain-write gate (`14bdbfb415`) was written again on the new code: an epoch and an epsilon in
+  `createVolumeMixer`, an offset in place of a slice per bus, bus indexes kept as a heap view.
+- `platform/web/{SCsub,godot_js.h,os_web.h,audio_driver_web.cpp}`,
+  `platform/web/js/engine/{config,engine,features}.js` — both sides kept. `SCsub` keeps the fork's
+  "no `EXPORT_ALL`" line although upstream now relies on emcc 6.0.12 for the same case. The fork's
+  two config keys take 4.8's `@export`, and `Engine.requestWebGPUDevice` is typed for Closure
+  (see Gotchas).
+- `drivers/webgpu/` — `get_shader_spirv_version(ShaderStage)`; the split
+  `API_TRAIT_{BUFFER,TEXTURE}_CLEARS_WITH_COPY_ENGINE`; and the new pure virtual
+  `texture_get_nearest_supported_samples()`, **fork-original**: 4 samples or more give 4x, else 1x.
+- `scene/resources/compressed_texture.cpp` — the web-only read-back calls 4.8's one-argument
+  `load_image_from_file()` (`5b1b59bc2a` removed the size limit).
+- `.github/` — every `uses:` is a 40-hex pin again (including the new upstream
+  `visionos_builds.yml`), the recorded re-apply list was applied, emsdk moved to 6.0.12.
+
+**Dropped** (4.8 has them)
+
+- `1b02ae48db` fix(csg) autosmooth accessors — upstream `0e56b860db`.
+- `52d79dcd76` fix(http) download that ends at EOF — upstream `ffdda126fc`.
+- `2c4123de42` fix(web) blocking frame delay — upstream `8527a54af1`.
+- `2b5afcfab6` fix(mobile) shader compilation deadlock — upstream `6f70d667af`, identical hunks.
+- The fork's `parse()` lines in `engine/config.js` — 4.8's `update()` copies every declared key.
+- From `14bdbfb415`: the `volumes` heap view (4.8 keeps the array for `createSource()`, so the copy
+  stays) and the `CHANNEL_SR` note (4.8 fixed the channel table).
+
+**Gotchas**
+
+- ⚠ **A clean textual merge was not equal to 4.8 in 16 files the fork never touched.** A 4.7.x-only
+  change survived where 4.8 had reverted or replaced it: `core/os/memory.{cpp,h}`, two editor
+  files, and 12 under `thirdparty/mbedtls/` (4.7.2's 3.6.x edits merged into 4.8's mbedTLS 4 tree
+  through rename detection, and 3 files 4.8 deleted survived). Check for this on every bump:
+  for each path with an empty `git diff <old-base> HEAD -- <path>`, the merge result must hash
+  equal to the new base.
+- ⚠ **The macOS editor build cannot see web-only fork code.** Three defects appeared only in the
+  web template build: the CSG guard, the `compressed_texture.cpp` call under `WEB_ENABLED`, and a
+  `-Wdangling` in the driver. Build the web template with the game's profile and `scons -k` before
+  calling the compile pass done.
+- ⚠ **4.8 broke `disable_physics_3d` + CSG again** (`29dca1ae68`, `csg_shape.cpp:2693`). The fork
+  carries a new guard. See the build-export skill.
+- ⚠ **4.8 marks `CharString::get_data()` lifetime-bound.** clang then found a real dangling pointer
+  in two of the driver's diagnostic logs; with `dev_mode=yes` it is an error.
+- ⚠ **Emscripten:** 4.8 needs 6.0.12 for a threaded dlink template. The pin moved in all three
+  workflows; the game's three pins must move with it. The two `EM_CACHE` traps of a local emsdk
+  are in the build-export skill.
+- ⚠ **4.8's lint set is stricter for fork files**: a new `validate-codeowners` hook (fork paths
+  need owners, scripts need the upstream buildsystem team), ruff 0.17, codespell 2.4.2, svgo 4.
+  Run `pre-commit` over every file that differs from the new base, not only over the files the
+  bump changed.
+- ⚠ **4.8 (`f58c2c7687`) turns on every Closure diagnostic for the loader
+  (`platform/web/js/engine/*.js`): `--jscomp_error='*'` when `werror=yes`, which `dev_mode=yes`
+  sets.** Only a `use_closure_compiler=yes` build runs Closure, which in fork CI is the vanilla
+  canary; the WebGPU jobs pass `use_closure_compiler=no`.
+  The fork's `Engine.requestWebGPUDevice` failed with 8 errors (untyped `Object` parameters, no
+  nullability marks, `event.error` on a plain `Event`). It now uses the WebGPU extern types. Write
+  a local type as a cast, `const x = /** @type {!T} */ (expr);`, on its own statement: the `jsdoc`
+  hook takes a doc comment in front of a declaration, or in front of `(expr).member`, for an
+  undocumented symbol and fails.
+- ⚠ **One headless export in about fifty ended in error** with
+  `Parameter "singleton" is null` at `EditorNode::is_cmdline_mode` after it wrote a complete
+  export, and the smoketest harness counted the export as failed. The likely path is the
+  deferred `EditorHelp::load_script_doc_cache`: its worker thread queues it, and the queue runs
+  after the editor node is gone. That code is upstream, the fork does not touch it, and
+  `4.7.2-stable` has the same lines. 20 direct runs did not repeat it. If the `--export-only`
+  step of `webgpu_tests.yml` fails on that line, run it again.
+- ⚠ **Behavior that 4.8 changes under the driver:** RenderingDevice clamps MSAA through the
+  driver (2x becomes 1x on WebGPU, 8x becomes 4x), and `uniform_set_create` checks each bound
+  texture against the shader's texture type and format. No error in the scenes that ran.
+- The new trait `API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS` and the new compute-pass and
+  command-group hooks keep their defaults. Texture streaming (`modules/texture_streaming`, off by
+  default) is untested on WebGPU.
+- `./hogdot/port-surface.sh --summary`: 1,447 additive · 1 collision · 10 clean · 42 conflicts.

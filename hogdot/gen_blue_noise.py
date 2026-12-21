@@ -5,7 +5,7 @@ Writes `servers/rendering/renderer_rd/effects/blue_noise_64.h`: three independen
 void-and-cluster rank tables (Ulichney 1993), one per colour channel, quantised to 8 bits so
 every value appears exactly 16 times. The tonemap shaders fold each into a triangular dither.
 
-Deterministic: fixed seeds, no threads, no platform-dependent maths beyond numpy's FFT-free
+Deterministic: fixed seeds, no threads, no platform-dependent math beyond numpy's FFT-free
 float64 path. Re-run only to change the recipe, and commit the header with the script.
 
     uv run --with numpy hogdot/gen_blue_noise.py

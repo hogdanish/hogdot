@@ -53,8 +53,11 @@ permissions:
 
 env:
   # The exact emsdk the shipped CommonGrounds templates were verified with.
-  # Keep in lockstep with EM_VERSION_WEBGPU in web_builds.yml.
-  EM_VERSION_WEBGPU: 6.0.8
+  # Godot 4.8 refuses a threaded dlink template below 6.0.12
+  # (platform/web/detect.py). Keep in lockstep with EM_VERSION_WEBGPU in
+  # web_builds.yml, and with the game repo: its side module must be built
+  # by the same emsdk.
+  EM_VERSION_WEBGPU: 6.0.12
   # ⚠ Pinned because a release asset has to be reproducible. The shared
   # godot-deps composite defaults to `3.x`, which setup-python resolves to
   # whatever its newest build is that week — so the same commit, released a
@@ -317,7 +320,7 @@ jobs:
           } | tee dist/manifest-10-editor-linux.txt
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cg-release-editor
           path: dist/*
@@ -421,7 +424,7 @@ jobs:
           } | tee dist/manifest-20-editor-macos.txt
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cg-release-editor-macos
           path: dist/*
@@ -548,7 +551,7 @@ jobs:
           } | tee "dist/manifest-30-${{ matrix.cache-name }}.txt"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.cache-name }}
           path: dist/*
@@ -663,7 +666,7 @@ jobs:
           } | tee "dist/manifest-40-${{ matrix.cache-name }}.txt"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.cache-name }}
           path: dist/*
@@ -697,7 +700,7 @@ jobs:
           persist-credentials: true
 
       - name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true

@@ -73,7 +73,7 @@ support anyway.
 | `ccache` | 4.13.6 | ⚠ **NOT automatic, and needs THREE things, not one** — see "Making ccache actually work" below. Config `~/.config/ccache/ccache.conf`, cache `~/.cache/ccache`, cap 30G. |
 | Vulkan SDK | LunarG, installed 2026-08-06 | Needed for `-lMoltenVK` at link time. Headless, no sudo, lands in `~/VulkanSDK`; outside Homebrew, so `brewup` does not cover it. ⚠ Prefer **`./hogdot/install-vulkan-sdk-macos.sh`** (pinned + sha256-verified, what CI runs) over upstream's `misc/scripts/install_vulkan_sdk_macos.sh` (fetches `latest`, verifies nothing) — using the same one locally keeps the dev machine on the SDK the release channel builds against. |
 | `pre-commit` | 4.6.1 | The only way to run Godot's `.pre-commit-config.yaml`. |
-| `emcc` | 6.0.x | Web targets only. `EM_CACHE` → `~/.cache/emscripten` (fish `conf.d/xdg-apps.fish`). ⚠ **Do not pin a patch version in prose** — `brew autoupdate` moves it every 12 h. Measured 6.0.5 on 2026-08-06 morning and **6.0.6-git** the same afternoon, and RL-039 is what a stale version assertion costs. `emcc --version` is the answer. |
+| `emcc` | **6.0.12, from an emsdk** (since 2026-12-20) | Web targets only. Godot 4.8 refuses a `dlink_enabled=yes threads=yes` template below 6.0.12, and the Homebrew `emcc` floats (7.0.5 on 2026-12-20, a major ahead of the pin), so shipped templates are built with an emsdk at the CI pin. See "Emscripten — the decision record" for the emsdk recipe and the two `EM_CACHE` traps. `emcc --version` is the answer, never a doc. |
 | `glslang` | brew 16.5.0 | ⚠ **No longer a build dependency of `webgpu=yes`** — see below. Still needed for the offline dev tooling in `webgpu_tests/shader_corpus/` (`compile_fixtures.sh`, `validate_spirv_dump.mjs`) and for `bin/tint_convert_cli` corpus work. |
 
 ⚠ **`webgpu=yes` needs one host toolchain step no other target needs:**
@@ -91,7 +91,7 @@ any more.** `wgsl_precompile.py` and `wgsl_precompiled.gen.h` were **deleted in 
 is retired along with the table it affected.
 
 ⚠ **`clang-format` is deliberately NOT installed and must stay that way.** Godot pins
-`mirrors-clang-format` **v21.1.7** in `.pre-commit-config.yaml` and pre-commit fetches that exact version
+`mirrors-clang-format` **v23.1.5** (4.8; v21.1.7 on 4.7) in `.pre-commit-config.yaml` and pre-commit fetches that exact version
 itself. A Homebrew `clang-format` would be a different version and would reformat the whole engine into a
 diff nobody can review. **Always `pre-commit run`, never a bare `clang-format`.**
 
@@ -357,6 +357,43 @@ flag — scons last-value-wins): under emcc 6.0.8 closure's bundled externs now 
 (prod-web-build §1 lists it as candidate-only) and the 4.0.11 canary keeps upstream's closure
 coverage. ⚠ That externs collision must be solved for real (fix the externs file, or
 `--jscomp_off`) before the game's closure-compiler A/B can run on emcc 6.
+
+**CI pin moved to emsdk `6.0.12` on 2026-12-20, with the rebase onto Godot 4.8.** 4.8 requires
+Emscripten 6.0.1 for any web build and 6.0.12 for `dlink_enabled=yes threads=yes`
+(`platform/web/detect.py`, upstream `0fd56b4b3e`), and upstream's own CI pins 6.0.12. So
+`EM_VERSION` (upstream's, used by the vanilla canary) and `EM_VERSION_WEBGPU` are the same value
+now; the second variable stays so that the fork can move alone again. All three workflows moved
+together (`web_builds.yml`, `webgpu_tests.yml`, `cg_release.yml`);
+`hogdot/check_webgpu_ci_contracts.py` proves they agree. ⚠ The game pins the same version in three
+places (`game/engine.env` `HOGDOT_EMSDK`, its `sim-toolchain` action `EMSDK_COMMIT`, its CI box):
+a release built on a new pin is not usable until those move. emsdk tag `6.0.12` is commit
+`35ff8a6d150541276abbc6bae512ca90bcfbe220`. ⚠ The vanilla canary is therefore on 6.0.12 too, with
+`use_closure_compiler=yes`, and 4.8 (`f58c2c7687`) made that job strict: Closure compiles the loader
+(`platform/web/js/engine/*.js`) with `--jscomp_error='*'` when `werror=yes`, which `dev_mode=yes` sets.
+It is the only fork CI job that reads fork JavaScript through Closure, so run its shape locally
+after any change to the loader or to a `library_godot_*.js` file:
+`scons platform=web target=template_release dev_mode=yes debug_symbols=no use_closure_compiler=yes threads=no`
+(6m30s cold on 2026-12-20). The `OVR_multiview2` externs collision recorded above for 6.0.8 does
+not occur on 4.8 with 6.0.12: that link passed.
+
+**Local web builds use an emsdk at the pin, not the Homebrew `emcc`** (2026-12-20). Recipe:
+`git clone https://github.com/emscripten-core/emsdk`, `./emsdk install 6.0.12`,
+`./emsdk activate 6.0.12`, then for each build put `<emsdk>`, `<emsdk>/upstream/emscripten` and
+`<emsdk>/upstream/bin` first on `PATH`, export `EMSDK=<emsdk>` and `EM_CONFIG=<emsdk>/.emscripten`,
+**unset `EM_CACHE`**, and add `EM_CONFIG,EMSDK` to `import_env_vars`. Two traps, both hit on
+2026-12-20:
+
+- ⚠ **The shell exports `EM_CACHE=~/.cache/emscripten`, and a second emcc version that sees it
+  clears it.** One `emcc --version` from the emsdk ran its sanity check against the Homebrew
+  cache, found another version's stamp and deleted the cache. Only derived data is lost (system
+  libraries and ports, rebuilt on the next Homebrew `emcc` call), but it costs minutes and a
+  network fetch of the emdawnwebgpu port.
+- ⚠ **Do not point `EM_CACHE` at a private directory either.** Godot's `detect.py` adds
+  `<emcc dir>/cache/sysroot/include` to `CPPPATH` (meant for `compile_commands.json`). With
+  `EM_CACHE` elsewhere the build has two sysroots on the include path, and every C++ file fails
+  with `<cstddef> tried including <stddef.h> but didn't find libc++'s <stddef.h> header`. With
+  `EM_CACHE` unset the emsdk uses `<emsdk>/upstream/emscripten/cache`, which is the same
+  directory `detect.py` adds, and is private to that emsdk.
 
 ## Getting a build into CommonGrounds
 
@@ -753,7 +790,7 @@ future upstream merge — upstream will reintroduce the platform jobs and matrix
 re-apply list: (1) `runner.yml` — keep only static-checks/linux/web call jobs, `branches`-only
 push trigger with `!dependabot/**`; (2) `web_builds.yml` — drop wasm64 + extras, keep the vanilla
 wasm32 canary, keep the two webgpu jobs with `em-version-override: webgpu`, the
-`EM_VERSION_WEBGPU: 6.0.8` + `EMCC_CFLAGS: -Wno-unused-template` env, and per-job
+`EM_VERSION_WEBGPU: 6.0.12` + `EMCC_CFLAGS: -Wno-unused-template` env, and per-job
 `import_env_vars=EMCC_CFLAGS use_closure_compiler=no` (rationale for each: the Emscripten decision
 record above); (3) `webgpu_tests.yml` — keep the same WebGPU pin, setup action, suppression and
 no-Closure flags, plus the hybrid Chromium-headless/Firefox-Xvfb launches, renderer-aware shell
@@ -935,11 +972,13 @@ written reason; do not open an issue or a pull request upstream.
 fails to compile `drivers/webgpu/rendering_device_driver_webgpu.cpp`: the driver tracks current
 Dawn's four-parameter `WGPUQueueWorkDoneCallback`. The fork is on 6.0.x or nothing.
 
-**The emsdk pin stays `6.0.8`.** A GDExtension is a side module and the template is its main
-module, so the two must be built by the **same** emscripten; the consumer reads the release body's
-`emsdk pin` row and refuses a mismatch. The proving runs used 6.0.9 locally; the shipped pair is
-proven on 6.0.8 by the consumer, and only a failure there moves this pin — in its own session,
-across all three files at once, as the Emscripten decision record requires.
+**The emsdk pin is `6.0.12` since 2026-12-20** (it was `6.0.8` through `cg-v4.7.2-r19`). A
+GDExtension is a side module and the template is its main module, so the two must be built by the
+**same** emscripten; the consumer reads the release body's `emsdk pin` row and refuses a mismatch.
+Godot 4.8 moved the pin, not a failure: it refuses a threaded dlink template below 6.0.12. The
+pin moves across all three files at once, as the Emscripten decision record requires. ⚠ 4.8 also
+builds the dlink main module with `-fwasm-exceptions` (upstream `cb1dfbf265`): a C++ side module
+must use the same exception model; a Rust side module that aborts on panic needs nothing.
 
 **`GDExtension` being in `disabled_classes` does not block an extension.** The vendored
 `hogdot/build_profile.web.gdbuild` disables the `GDExtension` class, and a dlink template built
@@ -1185,10 +1224,16 @@ CommonGrounds' web profile and its dedicated-server profile both set `disable_ph
 `#ifndef PHYSICS_3D_DISABLED` block, but `_bind_methods` binds them and `csg_shape.h` declares them
 unconditionally. The link fails with `undefined reference to CSGShape3D::set_autosmooth(bool)`.
 
-The fork moves the `#endif` up so that only the collision accessors stay guarded. This is an
-upstream defect. Keep the fix on every rebase-forward until upstream moves the guard. A
-`linuxbsd template_release` build with the server profile, in an `ubuntu:noble` container, is
-the quick proof: it failed in 6 min before the fix.
+The fork moved the `#endif` up so that only the collision accessors stay guarded. Upstream
+took the same fix in 4.8 (`0e56b860db`), and the fork patch was dropped at the 4.8 rebase.
+
+⚠ **4.8 broke the same build again, in a new place.** `29dca1ae68` added a call to
+`is_using_collision()` in `CSGPolygon3D::_notification`, outside the guard:
+`csg_shape.cpp:2693: error: use of undeclared identifier 'is_using_collision'`. The fork guards
+that one read (found 2026-12-20 by the web template build with the game's profile). This is an
+upstream defect of a kind that comes back: no upstream CI job builds with
+`disable_physics_3d=yes` and the CSG module on. A web or `linuxbsd` template build with the
+game's profile is the proof on every rebase-forward; the macOS editor build cannot see it.
 
 ## The lint baseline (established 2026-08-06, before the first port commit)
 

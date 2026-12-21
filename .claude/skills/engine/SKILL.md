@@ -1,6 +1,6 @@
 ---
 name: engine
-description: Mainline Godot 4.7.1 internals that hogdot's port touches — the RenderingDevice and RenderingDeviceDriver contract, the renderer_rd storage layer (texture/mesh/light), forward-mobile rendering and the compositor, and how a rendering driver is registered and selected.
+description: Mainline Godot internals (4.7.x, with the 4.8 changes in the last section) that hogdot's port touches — the RenderingDevice and RenderingDeviceDriver contract, the renderer_rd storage layer (texture/mesh/light), forward-mobile rendering and the compositor, and how a rendering driver is registered and selected.
 when_to_use: Load when a port hunk needs the mainline side understood — what a RenderingDeviceDriver method is expected to do, how storage_rd owns a resource, where the forward-mobile pass boundaries are, how driver selection works. Boundary — this is upstream 4.7.1 as it ships; the WebGPU backend is godotwebgpu, slice sequencing is port, and class-level API lookup is the docs skill.
 user-invocable: false
 ---
@@ -272,6 +272,50 @@ identifier named `signed` compiles on Vulkan and fails on Metal. Design record:
 
 FILL: how a rendering driver is registered and chosen — `main/main.cpp`, `servers/display/display_server.cpp`,
 and the `rendering/rendering_device/driver.*` project settings. Short section; mostly a call-order trace.
+
+## What Godot 4.8 changed in this surface (written 2026-12-20, at the rebase-forward)
+
+The sections above were written against 4.7.x. These are the 4.8 changes a reader of them must
+know; each was met while porting, in `servers/rendering/rendering_device_driver.h` unless said.
+
+- **`RenderingDevice` is a build option** (`rendering_device`, with `forward_plus_renderer` and
+  `forward_mobile_renderer`; upstream `3d195b099e`). SConstruct defines `RD_ENABLED`,
+  `MOBILE_RD_ENABLED` and `FORWARD_RD_ENABLED`; no platform appends them any more. Upstream forces
+  the option off on the web. hogdot sets it to the value of `webgpu` there (SConstruct), and
+  `drivers/SCsub` builds every RD driver, `webgpu` included, only under it.
+- **New pure virtual `texture_get_nearest_supported_samples(const TextureFormat &)`.**
+  `RenderingDevice` clamps `format.samples` through it before `texture_create`. The WebGPU driver
+  answers 4x for 4 or more and 1x otherwise, because WebGPU has only those two counts.
+- **`API_TRAIT_CLEARS_WITH_COPY_ENGINE` is two traits**, `..._BUFFER_...` and `..._TEXTURE_...`.
+  The WebGPU driver answers 0 to both.
+- **New trait `API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS`**, default true, Metal answers
+  false. The WebGPU driver keeps the default. WebGPU has no layouts, so false is a possible gain in
+  the render graph; nobody measured it.
+- **New hooks with no-op defaults**: `command_begin_compute_pass`, `command_end_compute_pass`,
+  `command_group_begin`, `command_group_end`. The WebGPU driver keeps its own lazy compute pass.
+- **`get_shader_spirv_version()` takes the `ShaderStage`** (`fdf679200d`): Vulkan asks 1.4 for ray
+  tracing stages only. The WebGPU container answers 1.3 for every stage.
+- **Shader reflection carries `texture_type` and `texture_format` per uniform**, and
+  `uniform_set_create` checks each bound texture against them (`rendering_device.cpp`). A wrong
+  view type is now an engine error before it reaches the driver. The base container layout changed
+  with no `CONTAINER_VERSION` bump; the `ShaderRD` cache key holds the engine version and hash, so
+  an old cache is not read.
+- **`buffer_memory` and `texture_memory` are `SafeNumeric`** (`facc1d46ae`). The accounting rules
+  in the `MEMORY_TEXTURES` section above still hold; the fork's staging-pool sites use `.add()` and
+  `.sub()`.
+- **Buffers carry `alloc_type`** (`MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE` and others) from creation.
+  The fork's `buffer_create_with_data` path sets it the same way.
+- **`get_compressed_image_format_pixel_rshift()` is gone** (`5d87e9b616`); use
+  `get_compressed_image_format_pixels_shifted()`.
+- **`ShaderPreprocessor::preprocess()` lost its error out-parameters upstream** (they moved to the
+  editor-only `preprocess_for_editor()`). hogdot adds two optional ones back, because
+  `scene/resources/shader.cpp` prints the error in export templates.
+- **The shader baker's base plugin lives in `editor/export/shader_baker/`** and is built only with
+  `rendering_device`. The platform plugins, WebGPU's included, stay in
+  `editor/shader/shader_baker/`.
+- **Texture streaming** (`modules/texture_streaming`, `ed28e815c1`): off by default. When on, the
+  forward-mobile shader gains a fragment-stage read-write storage buffer and subgroup operations.
+  Untested on WebGPU.
 
 ---
 

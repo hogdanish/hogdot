@@ -36,7 +36,8 @@
 #include "core/math/math_funcs_binary.h"
 #include "core/object/object.h"
 #include "core/templates/local_vector.h"
-#include "servers/audio/audio_stream.h"
+#include "scene/resources/audio/audio_stream.h"
+#include "servers/audio/audio_server.h"
 
 #include <emscripten.h>
 
@@ -147,10 +148,7 @@ Error AudioDriverWeb::init() {
 	mix_rate = audio_context.mix_rate;
 	channel_count = audio_context.channel_count;
 	buffer_length = Math::closest_power_of_2(uint32_t(latency * mix_rate / 1000));
-	Error err = create(buffer_length, channel_count);
-	if (err != OK) {
-		return err;
-	}
+	RETURN_IF_ERROR(create(buffer_length, channel_count));
 	if (output_rb) {
 		memdelete_arr(output_rb);
 	}
@@ -281,13 +279,22 @@ void AudioDriverWeb::register_sample(const Ref<AudioSample> &p_sample) {
 		data_ptrw[i + frames_total] = frames[i].right;
 	}
 
+	// Adjust loop start/end to match mix rate.
+	const int sample_rate = p_sample->sample_rate;
+	int loop_begin = p_sample->loop_begin;
+	int loop_end = p_sample->loop_end;
+	if (sample_rate != mix_rate) {
+		loop_begin = Math::round(loop_begin * (float(mix_rate) / sample_rate));
+		loop_end = Math::round(loop_end * (float(mix_rate) / sample_rate));
+	}
+
 	godot_audio_sample_register_stream(
 			itos(p_sample->stream->get_instance_id()).utf8().get_data(),
 			data_ptrw,
 			frames_total,
 			loop_mode.utf8().get_data(),
-			p_sample->loop_begin,
-			p_sample->loop_end);
+			loop_begin,
+			loop_end);
 
 	const double registration_duration_ms = emscripten_get_now() - registration_begin_ms;
 	_record_sample_registration(stream_identifier, length, frames_total, registration_duration_ms);
@@ -300,11 +307,11 @@ void AudioDriverWeb::unregister_sample(const Ref<AudioSample> &p_sample) {
 	godot_audio_sample_unregister_stream(itos(p_sample->stream->get_instance_id()).utf8().get_data());
 }
 
-void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
+void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	ERR_FAIL_COND_MSG(p_playback->stream.is_null(), "Parameter p_playback->stream is null.");
 
-	constexpr int real_max_channels = AudioServer::MAX_CHANNELS_PER_BUS * 2;
+	constexpr int real_max_channels = AuSC::MAX_CHANNELS_PER_BUS * 2;
 	PackedFloat32Array volume;
 	volume.resize(real_max_channels);
 	float *volume_ptrw = volume.ptrw();
@@ -324,7 +331,8 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 			AudioServer::get_singleton()->get_bus_index(p_playback->bus),
 			p_playback->offset,
 			p_playback->pitch_scale,
-			volume_ptrw);
+			volume_ptrw,
+			p_paused);
 }
 
 void AudioDriverWeb::stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
@@ -367,7 +375,7 @@ void AudioDriverWeb::set_sample_playback_bus_volumes_linear(const Ref<AudioSampl
 		return;
 	}
 
-	constexpr int real_max_channels = AudioServer::MAX_CHANNELS_PER_BUS * 2;
+	constexpr int real_max_channels = AuSC::MAX_CHANNELS_PER_BUS * 2;
 
 	// Both buffers are reused across calls: this runs once per tick per voice and neither buffer
 	// outlives the call below. thread_local because AudioServer may reach a driver from more than
@@ -382,7 +390,7 @@ void AudioDriverWeb::set_sample_playback_bus_volumes_linear(const Ref<AudioSampl
 	for (const KeyValue<StringName, Vector<AudioFrame>> &pair : p_bus_volumes) {
 		int bus_index = AudioServer::get_singleton()->get_bus_index(pair.key);
 		buses_ptrw[idx] = bus_index;
-		ERR_FAIL_COND(pair.value.size() != AudioServer::MAX_CHANNELS_PER_BUS);
+		ERR_FAIL_COND(pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS);
 		for (int i = 0; i < real_max_channels; i += 2) {
 			const AudioFrame &frame = pair.value[i / 2];
 			values_ptrw[(idx * real_max_channels) + i] = frame.left;
@@ -490,8 +498,10 @@ void AudioDriverWorklet::unlock() {
 }
 
 void AudioDriverWorklet::finish_driver() {
-	quit = true; // Ask thread to quit.
-	thread.wait_to_finish();
+	if (thread.is_started()) {
+		quit = true; // Ask thread to quit.
+		thread.wait_to_finish();
+	}
 }
 
 #else // No threads.

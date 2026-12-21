@@ -919,8 +919,9 @@ Three more things that must be decided, not discovered:
 - ⚠ `compileStreaming` **requires `Content-Type: application/wasm`** and throws otherwise. Caddy
   serves it locally; the edge has to be checked before this ships.
 - ⚠ **`libdylink.js` is upstream's generated JS and moves between releases.** The reading above is
-  6.0.9 (the local Homebrew keg); CI and the shipped templates pin **6.0.8**. Re-read it at the
-  pinned version before landing anything that depends on these branches.
+  6.0.9 (the local Homebrew keg at the time); CI and the shipped templates pinned 6.0.8 then and
+  pin **6.0.12** since 2026-12-20. Re-read it at the pinned version before landing anything that
+  depends on these branches.
 
 Seeding `sharedModules` from the page instead was considered and does not work as it stands: it is a
 module-scope `var` in `runtime_pthread.js`, not a property of `Module`, so nothing outside the

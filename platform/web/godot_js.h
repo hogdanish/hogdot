@@ -42,6 +42,7 @@ extern "C" {
 extern char *godot_js_emscripten_get_version();
 
 // Config
+extern int godot_js_config_pid_get();
 extern void godot_js_config_locale_get(char *p_ptr, int p_ptr_max);
 extern void godot_js_config_canvas_id_get(char *p_ptr, int p_ptr_max);
 
@@ -59,7 +60,8 @@ extern void godot_js_os_fs_sync(void (*p_callback)());
 // (GodotOS.browser_id in library_godot_os.js). ⚠ For reporting and scheduling only —
 // a correctness workaround is never relaxed on it.
 extern void godot_js_os_browser_id(char *p_ptr, int p_ptr_max);
-extern int godot_js_os_execute(const char *p_json);
+extern int godot_js_os_execute(const char *p_path, const char *p_json_args);
+extern int godot_js_os_kill(int p_pid);
 extern void godot_js_os_shell_open(const char *p_uri);
 extern int godot_js_os_hw_concurrency_get();
 extern int godot_js_os_thread_pool_size_get();
