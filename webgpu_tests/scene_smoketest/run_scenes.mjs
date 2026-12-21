@@ -15,7 +15,7 @@
  *                       [--scene <name>] [--scenes <name,name,...>]
  *                       [--browser <chrome|firefox|safari|all>]
  *                       [--editor-bin <path>] [--template-zip <path>]
- *                       [--timeout <ms>] [--frames <n>]
+ *                       [--timeout <ms>] [--frames <n>] [--warm-reload]
  *
  * Options:
  *   --export           Export scenes before running (requires Godot editor binary)
@@ -28,6 +28,8 @@
  *   --template-zip <p> Web template used by --export (overrides scenes.json)
  *   --timeout <ms>     Per-scene timeout (default: 180000)
  *   --frames <n>       Minimum frames to wait (default: 60)
+ *   --warm-reload      Load each scene twice in one browser profile (Chrome, Firefox). The second
+ *                      load must take its shaders from the user:// cache and pass the same checks
  *
  * Exit codes:
  *   0 = all scenes pass
@@ -282,9 +284,87 @@ export function compositorCaptureTimeout(timeout, elapsed) {
     return Math.max(0, timeout - elapsed);
 }
 
+// A warm load is a different code path from a cold one: ShaderRD takes its bytecode from the
+// user:// cache and never compiles (RL-063). The cold load is the reference for it:
+// - It must draw. An engine that aborts after its banner still passes the cold checks, because
+//   the canvas element screenshot then holds the page's notice, not a blank frame.
+// - It must log no error that the cold load did not. A black frame from broken shaders compresses
+//   to more than the blank-canvas threshold, and its errors are not GPU or shader errors.
+// - It must find the cache: fewer ShaderRD misses than the cold load. Without that it is the cold
+//   load again and proves nothing.
+export function warmReloadResult(cold, warm) {
+    const misses = `ShaderRD misses: cold ${cold.shaderRdMiss}, warm ${warm.shaderRdMiss}`;
+    const fail = (reason) => ({ ...warm, status: 'FAIL', reason: `${reason} (${misses})` });
+    if (warm.status !== 'PASS') {
+        return fail('the warm reload failed');
+    }
+    if (!(warm.framesDrawn > 0)) {
+        return fail('the warm reload drew no frame');
+    }
+    const known = new Set(cold.errorKinds || []);
+    const fresh = (warm.errorKinds || []).filter(kind => !known.has(kind));
+    if (fresh.length > 0) {
+        return fail(`the warm reload logged ${fresh.length} error(s) the cold load did not, first: ${fresh[0]}`);
+    }
+    const hitCache = Number.isFinite(cold.shaderRdMiss) && Number.isFinite(warm.shaderRdMiss)
+        && warm.shaderRdMiss < cold.shaderRdMiss;
+    if (!hitCache) {
+        return fail('the warm reload did not use the shader cache');
+    }
+    return { ...warm, warmReload: misses };
+}
+
+// One entry per distinct error, with the numbers taken out: a per-frame error is one kind.
+export function errorKinds(consoleErrors) {
+    return [...new Set(consoleErrors.map(text => text.replace(/\d+/g, '#').substring(0, 120)))];
+}
+
+// The ShaderRD cache files that the page has persisted. user:// is IDBFS: database /userfs,
+// store FILE_DATA, keys are absolute paths.
+async function persistedShaderCacheFiles(page) {
+    return page.evaluate(async () => {
+        const request = (r) => new Promise((ok, fail) => {
+            r.onsuccess = () => ok(r.result);
+            r.onerror = () => fail(r.error);
+        });
+        const databases = await indexedDB.databases();
+        if (!databases.some(d => d.name === '/userfs')) {
+            return 0;
+        }
+        const db = await request(indexedDB.open('/userfs'));
+        try {
+            if (!db.objectStoreNames.contains('FILE_DATA')) {
+                return 0;
+            }
+            const keys = await request(db.transaction('FILE_DATA', 'readonly').objectStore('FILE_DATA').getAllKeys());
+            return keys.filter(k => String(k).includes('/shader_cache/') && String(k).endsWith('.cache')).length;
+        } finally {
+            db.close();
+        }
+    });
+}
+
+// Wait until the cache of this load is on disk: at least one file, and the same count twice.
+async function waitForPersistedShaderCache(page, budgetMs) {
+    const deadline = Date.now() + budgetMs;
+    let last = -1;
+    while (Date.now() < deadline) {
+        let count = 0;
+        try {
+            count = await persistedShaderCacheFiles(page);
+        } catch {}
+        if (count > 0 && count === last) {
+            return count;
+        }
+        last = count;
+        await new Promise(r => setTimeout(r, 1000));
+    }
+    return Math.max(0, last);
+}
+
 // ─── Run Scene (Chrome / Firefox via Playwright) ─────────────────────────────
 
-async function runScenePlaywright(scene, browser, timeout) {
+async function runScenePlaywright(scene, browser, timeout, { warmReload = false } = {}) {
     const exportDir = join(EXPORTS_DIR, scene.export_id || scene.id);
     if (!existsSync(join(exportDir, 'index.html'))) {
         return { status: 'SKIP', reason: 'not exported' };
@@ -292,7 +372,22 @@ async function runScenePlaywright(scene, browser, timeout) {
 
     const { server, url } = await startServer(exportDir, { injectScript: true, sceneInjectScript: scene.inject_script || null });
 
-    const page = await browser.newPage();
+    // One context for every load of the scene: a warm reload reads the cache the cold load wrote.
+    const context = await browser.newContext();
+    try {
+        const cold = await loadScenePlaywright(scene, context, url, timeout, { persistShaderCache: warmReload });
+        if (!warmReload || cold.status !== 'PASS') {
+            return cold;
+        }
+        return warmReloadResult(cold, await loadScenePlaywright(scene, context, url, timeout));
+    } finally {
+        await context.close();
+        server.close();
+    }
+}
+
+async function loadScenePlaywright(scene, context, url, timeout, { persistShaderCache = false } = {}) {
+    const page = await context.newPage();
 
     const gpuErrors = [];
     const shaderErrors = [];
@@ -371,6 +466,8 @@ async function runScenePlaywright(scene, browser, timeout) {
     }
 
     // Also check injected _webgpuDebug for errors that may not have hit console listener
+    let shaderRdMiss = null;
+    let framesDrawn = null;
     try {
         const debugData = await page.evaluate(() => {
             const d = window._webgpuDebug || {};
@@ -380,8 +477,12 @@ async function runScenePlaywright(scene, browser, timeout) {
                 allErrors: d.allErrors || [],
                 canvasW: document.getElementById('canvas')?.width || 0,
                 canvasH: document.getElementById('canvas')?.height || 0,
+                shaderRdMiss: window.__cgPerf?.counters?.shader_rd_miss ?? null,
+                framesDrawn: window.__cgPerf?.frames?.count ?? null,
             };
         });
+        shaderRdMiss = debugData.shaderRdMiss;
+        framesDrawn = debugData.framesDrawn;
 
         // Merge any errors captured by the injected script
         for (const e of debugData.gpuErrors) {
@@ -405,8 +506,10 @@ async function runScenePlaywright(scene, browser, timeout) {
     // not evidence that the scene rendered. The polling loop owns the only
     // capture attempt so Playwright cannot extend the per-scene deadline.
 
+    if (persistShaderCache) {
+        await waitForPersistedShaderCache(page, 20000);
+    }
     await page.close();
-    server.close();
 
     const maxErrors = scene.max_errors || 0;
     const totalErrors = gpuErrors.length + shaderErrors.length + (deviceLost ? 1 : 0);
@@ -431,6 +534,9 @@ async function runScenePlaywright(scene, browser, timeout) {
         unmatchedPatterns,
         totalErrors,
         maxErrors,
+        shaderRdMiss,
+        framesDrawn,
+        errorKinds: errorKinds(consoleErrors),
         details: [
             ...deviceLostErrors.slice(0, 3),
             ...gpuErrors.slice(0, 3),
@@ -717,6 +823,7 @@ async function main() {
     const browserArg = args.includes('--browser') ? args[args.indexOf('--browser') + 1] : 'chrome';
     const editorBinArg = args.includes('--editor-bin') ? args[args.indexOf('--editor-bin') + 1] : null;
     const templateZipArg = args.includes('--template-zip') ? args[args.indexOf('--template-zip') + 1] : null;
+    const warmReload = args.includes('--warm-reload');
 
     console.log('╔═══════════════════════════════════════════════════════════╗');
     console.log('║   Multi-Scene Multi-Browser WebGPU Smoke Test            ║');
@@ -847,7 +954,7 @@ async function main() {
             if (browserHandle.type === 'applescript') {
                 result = await runSceneSafari(filteredScene, timeout);
             } else {
-                result = await runScenePlaywright(filteredScene, browserHandle.browser, timeout);
+                result = await runScenePlaywright(filteredScene, browserHandle.browser, timeout, { warmReload });
             }
 
             allResults.push({ scene: scene.id, browser: browserName, ...result });
@@ -857,7 +964,8 @@ async function main() {
                 skipped++;
             } else if (result.status === 'PASS') {
                 const errNote = result.totalErrors > 0 ? ` [${result.totalErrors} errors, ${result.maxErrors} allowed]` : '';
-                console.log(`PASS  (gpu=${result.gpuErrors}, shader=${result.shaderErrors})${errNote}`);
+                const warmNote = result.warmReload ? ` [warm reload: ${result.warmReload}]` : '';
+                console.log(`PASS  (gpu=${result.gpuErrors}, shader=${result.shaderErrors})${errNote}${warmNote}`);
                 passed++;
             } else {
                 const blankNote = result.blankCanvas ? ', blank_canvas=true' : '';

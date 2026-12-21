@@ -9,8 +9,10 @@ import {
     assertCompleteSceneResults,
     canvasScreenshotIsDataBearing,
     compositorCaptureTimeout,
+    errorKinds,
     findMissingAutoloadTargets,
     sceneRunPassed,
+    warmReloadResult,
 } from './run_scenes.mjs';
 
 const scenes = ['benchmark_sprites', 'benchmark_pbr'];
@@ -63,6 +65,54 @@ test('a scene cannot pass when the engine never starts', () => {
 test('a scene needs a data-bearing compositor screenshot', () => {
     assert.equal(canvasScreenshotIsDataBearing(2499), false);
     assert.equal(canvasScreenshotIsDataBearing(2500), true);
+});
+
+test('a warm reload passes only when it used the shader cache', () => {
+    const cold = { status: 'PASS', shaderRdMiss: 39, framesDrawn: 500, errorKinds: [] };
+    const warm = { status: 'PASS', shaderRdMiss: 5, framesDrawn: 600, errorKinds: [] };
+
+    assert.equal(warmReloadResult(cold, warm).status, 'PASS');
+    // The same number of misses: the second load compiled everything again and proves nothing.
+    assert.match(warmReloadResult(cold, { ...warm, shaderRdMiss: 39 }).reason, /did not use the shader cache/);
+    assert.equal(warmReloadResult(cold, { ...warm, shaderRdMiss: 39 }).status, 'FAIL');
+    // No counter at all (a build without the channel) cannot prove a hit either.
+    assert.equal(warmReloadResult(cold, { ...warm, shaderRdMiss: null }).status, 'FAIL');
+});
+
+test('a warm reload that aborts after the banner fails the scene', () => {
+    // RL-063 on a threaded template: the cold checks pass, the engine is dead, no frame is drawn.
+    const cold = { status: 'PASS', shaderRdMiss: 39, framesDrawn: 500, errorKinds: [] };
+    const result = warmReloadResult(cold, { status: 'PASS', shaderRdMiss: 0, framesDrawn: 0, errorKinds: ['Aborted(Assertion failed)'] });
+
+    assert.equal(result.status, 'FAIL');
+    assert.match(result.reason, /drew no frame \(ShaderRD misses: cold 39, warm 0\)/);
+});
+
+test('a warm reload cannot log an error the cold load did not', () => {
+    // RL-063 without threads: a black frame, and one error per draw.
+    const noise = errorKinds(["ERROR: The transform's origin and target can't be equal."]);
+    const cold = { status: 'PASS', shaderRdMiss: 39, framesDrawn: 500, errorKinds: noise };
+    const broken = errorKinds([
+        "ERROR: The transform's origin and target can't be equal.",
+        'ERROR: Parameter "uniform_set" is null.',
+        '   at: draw_list_draw (servers/rendering/rendering_device.cpp:6590)',
+        '   at: draw_list_draw (servers/rendering/rendering_device.cpp:6591)',
+    ]);
+
+    assert.equal(broken.length, 3);
+    const result = warmReloadResult(cold, { status: 'PASS', shaderRdMiss: 4, framesDrawn: 600, errorKinds: broken });
+    assert.equal(result.status, 'FAIL');
+    assert.match(result.reason, /logged 2 error\(s\) the cold load did not, first: ERROR: Parameter "uniform_set" is null\./);
+    assert.equal(warmReloadResult(cold, { status: 'PASS', shaderRdMiss: 4, framesDrawn: 600, errorKinds: noise }).status, 'PASS');
+});
+
+test('a failed warm reload fails the scene', () => {
+    const cold = { status: 'PASS', shaderRdMiss: 39, framesDrawn: 500, errorKinds: [] };
+    const result = warmReloadResult(cold, { status: 'FAIL', shaderRdMiss: 0, blankCanvas: true });
+
+    assert.equal(result.status, 'FAIL');
+    assert.equal(result.blankCanvas, true);
+    assert.match(result.reason, /the warm reload failed \(ShaderRD misses: cold 39, warm 0\)/);
 });
 
 test('a compositor capture cannot outlive the per-scene deadline', () => {

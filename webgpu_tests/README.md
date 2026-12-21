@@ -127,7 +127,13 @@ node run_scenes.mjs --browser chrome      # Chrome only (default)
 node run_scenes.mjs --browser firefox     # Firefox only
 node run_scenes.mjs --browser safari      # Safari only (macOS, requires "Allow JS from Apple Events")
 node run_scenes.mjs --scene benchmark_pbr # Single scene, default browser
+node run_scenes.mjs --warm-reload         # Each scene twice in one profile (Chrome, Firefox)
 ```
+
+`--warm-reload` proves the path a returning player takes. The second load reads the
+`user://` shader cache of the first, so ShaderRD loads bytecode and compiles nothing (RL-063). It
+must draw, log no error that the first load did not, and report fewer ShaderRD cache misses than the
+first load.
 
 **Pass criteria:** Engine starts, the compositor produces a data-bearing canvas capture, and there are
 no disallowed GPU validation errors, shader failures, device loss, or missing scene-specific markers.
