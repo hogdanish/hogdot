@@ -36,6 +36,7 @@
 #include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
@@ -5282,6 +5283,11 @@ void RenderingDeviceDriverWebGPU::_apply_common_wgsl_passes(char **r_wgsl, Shade
 }
 
 RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) {
+	// ⚠ Tripwire. Every caller is gated to the render thread (RL-043, RL-063). A call from a pool
+	// thread aborts the tab in emdawnwebgpu's getJsObject(), because a worker has no GPUDevice.
+	// Fail the one shader in place of that: ShaderRD then compiles it again and makes it on the
+	// render thread. That shader loses its bake, and the error says that a new caller exists.
+	ERR_FAIL_COND_V_MSG(!Thread::is_main_thread(), ShaderID(), "WebGPU: shader_create_from_container() ran on a worker thread. Only the main thread has the GPUDevice (RL-043).");
 	ERR_FAIL_COND_V(p_shader_container.is_null(), ShaderID());
 
 	Ref<RenderingShaderContainerWebGPU> wg_container = p_shader_container;
